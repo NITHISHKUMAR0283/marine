@@ -1,0 +1,90 @@
+version: "3.9"
+services:
+  postgres:
+    image: postgis/postgis:15-3.4
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: minio/minio:RELEASE.2024-05-28T17-19-04Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+
+  milvus:
+    image: milvusdb/milvus:2.4.3
+    container_name: milvus-standalone
+    environment:
+      ETCD_USE_EMBED: "true"
+      MINIO_USE_EMBED: "true"
+      PULSAR_USE_EMBED: "true"
+    ports:
+      - "19530:19530"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "grpc_health_probe -addr=:19530 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  prefect:
+    image: prefecthq/prefect:2-latest
+    command: ["prefect", "server", "start"]
+    ports:
+      - "4200:4200"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      S3_ENDPOINT: ${S3_ENDPOINT}
+      S3_BUCKET: ${S3_BUCKET}
+      MILVUS_HOST: milvus
+      MILVUS_PORT: 19530
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      MAPBOX_TOKEN: ${MAPBOX_TOKEN}
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres
+      - minio
+      - milvus
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+    environment:
+      VITE_API_URL: http://localhost:8000
+      VITE_MAPBOX_TOKEN: ${MAPBOX_TOKEN}
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
+  minio-data:
+
+
